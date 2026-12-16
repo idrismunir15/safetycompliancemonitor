@@ -1,7 +1,16 @@
-# Idris 2
-*.ttc
-*.ttm
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
 
-# Idris 1
-*.ibc
-*.o
+# OS & IDE
+.DS_Store
+Thumbs.db
+
+# Environment & Local Runtime Artifacts
+.env
+data/aegis_hse.db*
+data/uploads/
