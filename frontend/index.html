@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AegisHSE — Universal Safety & EHS Compliance as a Service</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d95d1e' stroke-width='2.2'%3E%3Cpath d='M12 2L4 5.5v6.2c0 5.1 3.4 9.7 8 11 4.6-1.3 8-5.9 8-11V5.5L12 2z'/%3E%3Cpath d='M9 12l2 2 4-4'/%3E%3C/svg%3E" />
+  <meta name="description" content="Universal Safety & EHS Compliance as a Service (SCaaS) platform across construction, oil & gas, healthcare, environment, and logistics." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles/tokens.css" />
+  <link rel="stylesheet" href="/static/styles/layout.css" />
+  <link rel="stylesheet" href="/static/styles/components.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar Rail -->
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5.5v6.2c0 5.1 3.4 9.7 8 11 4.6-1.3 8-5.9 8-11V5.5L12 2z" />
+            <path d="M9 12l2 2 4-4" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">AegisHSE</div>
+          <div class="brand-sub">Universal EHS SCaaS</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button id="nav-live" class="nav-item active" data-view="live" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="14" rx="2"/><circle cx="12" cy="11" r="3"/></svg>
+          <span>Live Monitor</span>
+        </button>
+        <button id="nav-inspect" class="nav-item" data-view="inspect" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><circle cx="11.5" cy="14.5" r="2.5"/><path d="M13.3 16.3L15.5 18.5"/></svg>
+          <span>Inspect Media</span>
+        </button>
+        <button id="nav-alerts" class="nav-item" data-view="alerts" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Alerts</span>
+          <span id="nav-alerts-badge" class="nav-badge hidden">0</span>
+        </button>
+        <button id="nav-reports" class="nav-item" data-view="reports" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Reports</span>
+        </button>
+        <button id="nav-settings" class="nav-item" data-view="settings" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-metric">
+          <span class="label">Telemetry Stream</span>
+          <span id="ws-status-pill" class="status-inline">
+            <span class="dot"></span>
+            <span id="ws-status-text">Connecting</span>
+          </span>
+        </div>
+        <div class="sidebar-metric">
+          <span class="label">Vision Engine</span>
+          <span id="provider-pill" class="mono-tag">local</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-menu-btn" class="btn-icon mobile-only" type="button" aria-label="Toggle Menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <h1 id="page-title" class="page-title">Live Monitor</h1>
+        </div>
+        <div class="topbar-right">
+          <label class="site-picker" for="site-select">
+            <span class="sr-only">Active Facility</span>
+            <select id="site-select" class="select-compact"></select>
+          </label>
+          <button id="audio-toggle-btn" class="btn btn-secondary btn-sm" type="button" title="Toggle pre-emptive PA alert tone">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <span id="audio-toggle-label">Audio Off</span>
+          </button>
+          <button id="open-agent-btn" class="btn btn-primary btn-sm" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Ask HSE Agent</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="main-content" class="main-content"></main>
+    </div>
+  </div>
+
+  <!-- Slide-Over HSE Agent Copilot Drawer -->
+  <aside id="agent-drawer" class="drawer hidden" aria-label="HSE Agent Copilot">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title">HSE Compliance Agent</div>
+        <div class="drawer-subtitle">Multi-sector safety, health & environment copilot</div>
+      </div>
+      <button id="close-agent-btn" class="btn-icon" type="button" aria-label="Close Copilot">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-chips">
+      <button class="chip-btn agent-quick-chip" data-prompt="Summarize active risks and elevated cameras right now." type="button">Active Risks</button>
+      <button class="chip-btn agent-quick-chip" data-prompt="Draft a 5-minute multi-sector safety huddle based on current alerts." type="button">Safety Huddle</button>
+      <button class="chip-btn agent-quick-chip" data-prompt="Explain applicable OSHA, API RP 75, CDC IPC, and ISO 14001 standards." type="button">Standards Guide</button>
+    </div>
+    <div id="agent-messages" class="drawer-messages"></div>
+    <form id="agent-form" class="drawer-input-bar">
+      <input id="agent-input" type="text" placeholder="Ask about any site, hazard, OSHA/API/CDC/ISO rule..." autocomplete="off" required />
+      <button id="agent-send-btn" class="btn btn-primary btn-sm" type="submit">Send</button>
+    </form>
+  </aside>
+
+  <!-- Generic Modal Host -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-card" class="modal-card"></div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
