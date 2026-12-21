@@ -2,7 +2,9 @@
 
 import { apiRequest, escHtml } from './api.js';
 import { AgentDrawer } from './components/agent_drawer.js';
+import { CommandPalette } from './components/command_palette.js';
 import { openFlagViolationModal } from './components/flag_modal.js';
+import { initThemeSync, toggleTwoStateTheme } from './theme.js';
 import { AlertsView } from './views/alerts.js';
 import { InspectMediaView } from './views/inspect_media.js';
 import { LiveMonitorView } from './views/live_monitor.js';
@@ -36,6 +38,26 @@ const STANDARD_SHORT = {
   who_cdc_ipc: 'WHO / CDC IPC',
 };
 
+let supportsDisplayTransition;
+function canTransitionDisplay() {
+  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return supportsDisplayTransition;
+}
+
+function supportsTopLayerExit() {
+  return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
+}
+
 class AegisApp {
   constructor() {
     this.currentView = 'live';
@@ -47,6 +69,7 @@ class AegisApp {
     this.sites = [];
     this.audioEnabled = false;
     this.audioCtx = null;
+    this.modalEl = document.getElementById('app-modal');
 
     this.views = {
       live: new LiveMonitorView(this),
@@ -61,7 +84,9 @@ class AegisApp {
       site_id: this.currentSiteId || null,
       industry: this.currentIndustry !== 'all' ? this.currentIndustry : null,
       inspection_id: this.views.inspect.currentInspection?.id || null,
-    }));
+    }), (el, isPopover) => this.closeTopLayer(el, isPopover));
+
+    this.commandPalette = new CommandPalette(this);
   }
 
   industryLabel(id) {
@@ -89,6 +114,7 @@ class AegisApp {
   }
 
   async init() {
+    initThemeSync();
     this.bindShellEvents();
     await Promise.all([
       this.loadIndustries(),
@@ -96,6 +122,7 @@ class AegisApp {
       this.refreshSites(),
       this.refreshProviderPill(),
       this.refreshAlertBadge(),
+      this.refreshCameraCount(),
     ]);
 
     liveWS.onStatus((state) => {
@@ -119,7 +146,7 @@ class AegisApp {
     });
 
     liveWS.connect();
-    await this.navigate('live');
+    await this.navigate('live', { skipTransition: true });
   }
 
   async loadIndustries() {
@@ -141,27 +168,49 @@ class AegisApp {
     }
   }
 
+  setMobileSidebar(open) {
+    const sidebar = document.getElementById('sidebar');
+    const scrim = document.getElementById('sidebar-scrim');
+    const btn = document.getElementById('mobile-menu-btn');
+    sidebar?.classList.toggle('open', open);
+    scrim?.classList.toggle('hidden', !open);
+    btn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
   bindShellEvents() {
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const view = btn.getAttribute('data-view');
-        document.querySelector('.sidebar')?.classList.remove('open');
+        this.setMobileSidebar(false);
         this.navigate(view);
       });
     });
 
     document.getElementById('mobile-menu-btn')?.addEventListener('click', () => {
-      document.querySelector('.sidebar')?.classList.toggle('open');
+      const isOpen = document.getElementById('sidebar')?.classList.contains('open');
+      this.setMobileSidebar(!isOpen);
+    });
+
+    document.getElementById('sidebar-scrim')?.addEventListener('click', () => {
+      this.setMobileSidebar(false);
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.getElementById('sidebar')?.classList.contains('open')) {
+        this.setMobileSidebar(false);
+      }
     });
 
     document.getElementById('site-select')?.addEventListener('change', (e) => {
-      this.currentSiteId = e.target.value;
-      if (this.currentSiteId) {
-        this.currentIndustry = 'all';
-      }
-      this.views.live.focusCameraId = null;
-      this.refreshAlertBadge();
-      this.navigate(this.currentView);
+      this.selectSite(e.target.value);
+    });
+
+    document.getElementById('open-cmd-btn')?.addEventListener('click', () => this.commandPalette.open());
+    document.getElementById('sidebar-cmd-btn')?.addEventListener('click', () => this.commandPalette.open());
+
+    document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
+      const next = toggleTwoStateTheme();
+      this.toast(`Theme set to ${next} mode.`);
     });
 
     document.getElementById('audio-toggle-btn')?.addEventListener('click', () => {
@@ -171,13 +220,58 @@ class AegisApp {
         if (Ctx) this.audioCtx = new Ctx();
       }
       if (this.audioEnabled) this.playAlertChime('PREEMPTIVE');
-      document.getElementById('audio-toggle-label').textContent = this.audioEnabled ? 'Audio On' : 'Audio Off';
+      const btn = document.getElementById('audio-toggle-btn');
+      const lbl = document.getElementById('audio-toggle-label');
+      if (btn) btn.setAttribute('aria-pressed', this.audioEnabled ? 'true' : 'false');
+      if (lbl) lbl.textContent = this.audioEnabled ? 'Audio On' : 'Audio Off';
       this.toast(this.audioEnabled ? 'PA Pre-emptive Alert Chime enabled.' : 'Alert audio muted.');
     });
 
-    document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
-      if (e.target.id === 'modal-backdrop') this.closeModal();
-    });
+    if (this.modalEl) {
+      this.modalEl.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        this.closeTopLayer(this.modalEl);
+      });
+      this.modalEl.addEventListener('close', () => {
+        this.modalEl.returnValue = '';
+      });
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        let pressedOutside = false;
+        const outside = (ev) => {
+          const r = this.modalEl.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        this.modalEl.addEventListener('pointerdown', (ev) => { pressedOutside = outside(ev); });
+        this.modalEl.addEventListener('pointerup', (ev) => {
+          if (pressedOutside && outside(ev)) this.closeModal();
+        });
+      }
+    }
+  }
+
+  selectSite(siteId) {
+    this.currentSiteId = siteId || '';
+    const sel = document.getElementById('site-select');
+    if (sel) sel.value = this.currentSiteId;
+    if (this.currentSiteId) {
+      this.currentIndustry = 'all';
+    }
+    this.views.live.focusCameraId = null;
+    this.updateScopeBreadcrumb();
+    this.refreshAlertBadge();
+    this.refreshCameraCount();
+    this.navigate(this.currentView);
+  }
+
+  updateScopeBreadcrumb() {
+    const crumb = document.getElementById('topbar-scope-crumb');
+    if (!crumb) return;
+    if (!this.currentSiteId) {
+      crumb.textContent = 'All Sites';
+      return;
+    }
+    const found = this.sites.find((s) => s.id === this.currentSiteId);
+    crumb.textContent = found ? found.name : this.currentSiteId;
   }
 
   async refreshSites() {
@@ -187,15 +281,28 @@ class AegisApp {
       const sel = document.getElementById('site-select');
       if (!sel) return;
       const prev = this.currentSiteId;
-      sel.innerHTML = `<option value="">All Sites (${sites.length} Facilities)</option>` +
+      sel.innerHTML = `<option value="">All Sites (${sites.length})</option>` +
         sites.map((s) => `<option value="${escHtml(s.id)}">${escHtml(s.name)} · ${escHtml(this.industryShort(s.industry))}</option>`).join('');
       if (prev && sites.some((s) => s.id === prev)) {
         sel.value = prev;
       } else {
         sel.value = '';
+        this.currentSiteId = '';
       }
+      this.updateScopeBreadcrumb();
     } catch {
       // Ignore transient error
+    }
+  }
+
+  async refreshCameraCount() {
+    try {
+      const siteParam = this.currentSiteId ? `?site_id=${encodeURIComponent(this.currentSiteId)}` : '';
+      const cams = await apiRequest(`/api/cameras${siteParam}`);
+      const el = document.getElementById('nav-cams-count');
+      if (el) el.textContent = String(cams.length);
+    } catch {
+      // Ignore
     }
   }
 
@@ -223,22 +330,42 @@ class AegisApp {
     }
   }
 
-  async navigate(viewName) {
+  async navigate(viewName, opts = {}) {
     if (!this.views[viewName]) return;
     if (this.currentView !== viewName && typeof this.views[this.currentView]?.destroy === 'function') {
       this.views[this.currentView].destroy();
     }
     this.currentView = viewName;
 
+    const title = VIEW_TITLES[viewName] || 'AegisHSE';
+    document.title = `${title} | AegisHSE`;
+
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
+      const isActive = btn.getAttribute('data-view') === viewName;
+      btn.classList.toggle('active', isActive);
+      if (isActive) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
     });
+
     const titleEl = document.getElementById('page-title');
-    if (titleEl) titleEl.textContent = VIEW_TITLES[viewName] || 'AegisHSE';
+    if (titleEl) titleEl.textContent = title;
+    this.updateScopeBreadcrumb();
 
     const mainEl = document.getElementById('main-content');
-    if (mainEl) {
+    if (!mainEl) return;
+
+    const runRender = async () => {
       await this.views[viewName].render(mainEl);
+    };
+
+    if (!opts.skipTransition && document.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const transition = document.startViewTransition(runRender);
+      transition.finished.finally(() => {
+        if (titleEl && !document.activeElement?.closest('.sidebar, .topbar')) return;
+      });
+      await transition.updateCallbackDone;
+    } else {
+      await runRender();
     }
   }
 
@@ -272,15 +399,44 @@ class AegisApp {
     }
   }
 
+  async closeTopLayer(element, isPopover = false) {
+    if (!element) return;
+    if (!supportsTopLayerExit()) {
+      element.setAttribute('data-closing', '');
+      const animations = element.getAnimations({ subtree: true });
+      if (animations.length > 0) {
+        await Promise.race([
+          Promise.allSettled(animations.map((a) => a.finished)),
+          new Promise((r) => setTimeout(r, 320)),
+        ]);
+      }
+      if (!element.hasAttribute('data-closing')) return;
+      element.removeAttribute('data-closing');
+    }
+    if (isPopover) {
+      if (typeof element.hidePopover === 'function') {
+        try { element.hidePopover(); } catch { element.removeAttribute('open'); }
+      } else {
+        element.removeAttribute('open');
+      }
+    } else if (element.open) {
+      element.close();
+    }
+  }
+
   openModal(html) {
-    const backdrop = document.getElementById('modal-backdrop');
     const card = document.getElementById('modal-card');
     if (card) card.innerHTML = html;
-    backdrop?.classList.remove('hidden');
+    if (this.modalEl && !this.modalEl.open) {
+      this.modalEl.removeAttribute('data-closing');
+      this.modalEl.showModal();
+    }
   }
 
   closeModal() {
-    document.getElementById('modal-backdrop')?.classList.add('hidden');
+    if (this.modalEl?.open) {
+      this.closeTopLayer(this.modalEl);
+    }
   }
 
   toast(message, variant = '') {

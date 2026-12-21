@@ -1,18 +1,53 @@
-/** Alerts Console & Severity Routing Channels View */
+/** Alerts Console & Severity Routing Channels View (Linear Triage + Verkada Alerts pattern) */
 
 import { apiRequest, badgeClassFor, escHtml, formatRelativeTime } from '../api.js';
+
+const ICON_SEARCH = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+const ICON_WEBHOOK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+const ICON_CHAT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+const ICON_AUDIO = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+
+function channelIconFor(type) {
+  if (type === 'pa_audio') return ICON_AUDIO;
+  if (type === 'slack' || type === 'teams') return ICON_CHAT;
+  return ICON_WEBHOOK;
+}
 
 export class AlertsView {
   constructor(app) {
     this.app = app;
     this.tab = 'queue'; // 'queue' | 'channels'
-    this.filter = 'ALL'; // 'ALL' | 'ACTIVE' | 'PREEMPTIVE' | 'CRITICAL' | 'RESOLVED'
+    this.filter = 'ALL';
+    this.searchQuery = '';
     this.container = null;
+    this.cachedAlerts = [];
   }
 
   async render(container) {
     this.container = container;
     await this.draw();
+  }
+
+  applyFilters(alerts) {
+    const q = this.searchQuery.trim().toLowerCase();
+    return alerts.filter((a) => {
+      if (this.filter === 'ACTIVE' && a.status !== 'ACTIVE') return false;
+      if (this.filter === 'RESOLVED' && a.status !== 'RESOLVED') return false;
+      if (this.filter === 'PREEMPTIVE' && !(a.alert_kind === 'PREEMPTIVE' || a.severity === 'PREEMPTIVE')) return false;
+      if (this.filter === 'CRITICAL' && a.severity !== 'CRITICAL') return false;
+      if (this.filter === 'PPE') {
+        const cat = String(a.violation_category || '').toLowerCase();
+        const rc = String(a.rule_code || '').toUpperCase();
+        if (!(cat === 'ppe' || rc.startsWith('PPE_') || rc === 'OG_FR_PPE' || rc === 'HC_CLINICAL_PPE')) return false;
+      }
+      if (this.filter === 'MANUAL' && a.alert_kind !== 'MANUAL_FLAG') return false;
+
+      if (q) {
+        const hay = `${a.title || ''} ${a.zone_name || ''} ${a.rule_code || ''} ${a.regulatory_ref || ''} ${a.description || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
   }
 
   async draw() {
@@ -24,36 +59,67 @@ export class AlertsView {
       apiRequest('/api/alert-deliveries?limit=25'),
     ]);
 
-    const filtered = alerts.filter((a) => {
-      if (this.filter === 'ACTIVE') return a.status === 'ACTIVE';
-      if (this.filter === 'RESOLVED') return a.status === 'RESOLVED';
-      if (this.filter === 'PREEMPTIVE') return a.alert_kind === 'PREEMPTIVE' || a.severity === 'PREEMPTIVE';
-      if (this.filter === 'CRITICAL') return a.severity === 'CRITICAL';
-      if (this.filter === 'PPE') {
-        const cat = String(a.violation_category || '').toLowerCase();
-        const rc = String(a.rule_code || '').toUpperCase();
-        return cat === 'ppe' || rc.startsWith('PPE_') || rc === 'OG_FR_PPE' || rc === 'HC_CLINICAL_PPE';
-      }
-      if (this.filter === 'MANUAL') return a.alert_kind === 'MANUAL_FLAG';
-      return true;
-    });
+    this.cachedAlerts = alerts;
+    const filtered = this.applyFilters(alerts);
 
     this.container.innerHTML = `
-      <div class="view-toolbar">
-        <div class="segmented">
-          <button id="tab-alerts-queue" class="${this.tab === 'queue' ? 'active' : ''}" type="button">Alert Queue (${alerts.length})</button>
-          <button id="tab-alerts-channels" class="${this.tab === 'channels' ? 'active' : ''}" type="button">Routing & Channels (${channels.length})</button>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btn-flag-violation-toolbar" class="btn btn-primary btn-sm" type="button">+ Flag Violation</button>
+      <div class="tab-strip" role="tablist" aria-label="Alerts sections">
+        <button id="tab-alerts-queue" class="tab-btn" role="tab" aria-selected="${this.tab === 'queue' ? 'true' : 'false'}" type="button">
+          <span>Alert Queue</span>
+          <span class="tab-count">${alerts.length}</span>
+        </button>
+        <button id="tab-alerts-channels" class="tab-btn" role="tab" aria-selected="${this.tab === 'channels' ? 'true' : 'false'}" type="button">
+          <span>Routing &amp; Channels</span>
+          <span class="tab-count">${channels.length}</span>
+        </button>
+        <div style="margin-inline-start:auto;display:flex;gap:8px;padding-bottom:6px;flex-shrink:0;">
           <button id="btn-fire-test-alert" class="btn btn-secondary btn-sm" type="button">Simulate Pre-emptive Alert</button>
+          <button id="btn-flag-violation-toolbar" class="btn btn-primary btn-sm" type="button">+ Flag Violation</button>
         </div>
       </div>
 
       ${this.tab === 'queue' ? this.renderQueueHtml(filtered) : this.renderChannelsHtml(channels, deliveries)}
     `;
 
-    this.bindEvents(alerts, channels);
+    this.bindEvents();
+  }
+
+  renderQueueRowsHtml(alerts) {
+    if (!alerts.length) {
+      return '<tr><td colspan="6" class="rail-empty">No alerts matching this filter or search query.</td></tr>';
+    }
+    return alerts.map((a) => `
+      <tr class="alert-row" data-alert-id="${escHtml(a.id)}" style="cursor:pointer;">
+        <td>
+          <div class="toolbar-group" style="gap:4px;">
+            <span class="badge ${badgeClassFor(a.severity)}">${escHtml(a.severity)}${a.tti_seconds != null ? ` · ${a.tti_seconds}s` : ''}</span>
+            ${a.alert_kind === 'MANUAL_FLAG' ? '<span class="mono-tag mono-tag-sm">MANUAL</span>' : ''}
+          </div>
+        </td>
+        <td>
+          <div class="cell-title">${escHtml(a.title)}</div>
+          <div class="cell-sub">
+            <span>${escHtml(a.zone_name)}</span>
+            <span>· Risk ${Math.round(a.risk_score)}</span>
+            ${a.violation_category ? `<span class="mono-tag mono-tag-sm">${escHtml(String(a.violation_category).toUpperCase())}</span>` : ''}
+          </div>
+        </td>
+        <td>
+          <div><span class="mono-tag mono-tag-sm">${escHtml(a.regulatory_ref)}</span></div>
+          <div class="cell-sub">${escHtml(this.app.standardShort(a.standard_framework || 'osha_ansi'))}</div>
+        </td>
+        <td><span class="badge ${badgeClassFor(a.status)}">${escHtml(a.status)}</span></td>
+        <td style="color:var(--ink-muted);white-space:nowrap;">${formatRelativeTime(a.created_at)}</td>
+        <td class="cell-actions" data-stop-row="true">
+          ${a.status === 'ACTIVE' ? `
+            <button class="btn btn-secondary btn-xs act-ack-btn" data-id="${escHtml(a.id)}" type="button">Acknowledge</button>
+            <button class="btn btn-primary btn-xs act-res-btn" data-id="${escHtml(a.id)}" type="button">Resolve</button>
+          ` : a.status === 'ACKNOWLEDGED' ? `
+            <button class="btn btn-primary btn-xs act-res-btn" data-id="${escHtml(a.id)}" type="button">Resolve</button>
+          ` : `<span style="font-size:12px;color:var(--ink-muted);">${escHtml(a.acknowledged_by || 'Closed')}</span>`}
+        </td>
+      </tr>
+    `).join('');
   }
 
   renderQueueHtml(alerts) {
@@ -67,60 +133,34 @@ export class AlertsView {
       { id: 'RESOLVED', label: 'Resolved' },
     ];
     return `
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
-        ${filters.map((f) => `
-          <button class="chip-btn alert-filter-btn ${this.filter === f.id ? 'active' : ''}"
-                  style="${this.filter === f.id ? 'border-color:var(--ink-primary);background:var(--ink-primary);color:#fff;' : ''}"
-                  data-filter="${f.id}" type="button">${f.label}</button>
-        `).join('')}
+      <div class="alerts-filter-bar">
+        <div class="chip-group" role="group" aria-label="Filter alerts">
+          ${filters.map((f) => `
+            <button class="chip-btn alert-filter-btn ${this.filter === f.id ? 'active' : ''}" data-filter="${f.id}" type="button">${f.label}</button>
+          `).join('')}
+        </div>
+        <div class="search-wrap">
+          ${ICON_SEARCH}
+          <label for="alert-search-input" class="sr-only">Search alerts</label>
+          <input id="alert-search-input" class="input" type="search" value="${escHtml(this.searchQuery)}" placeholder="Filter by title, zone, rule, clause..." />
+        </div>
       </div>
 
       <div class="card">
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Safety alert queue">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Severity</th>
-                <th>Event & Zone</th>
-                <th>Standard & Framework</th>
-                <th>Status</th>
-                <th>When</th>
-                <th style="text-align:right;">Actions</th>
+                <th scope="col">Severity</th>
+                <th scope="col">Event &amp; Zone</th>
+                <th scope="col">Standard &amp; Framework</th>
+                <th scope="col">Status</th>
+                <th scope="col">When</th>
+                <th scope="col" style="text-align:end;">Actions</th>
               </tr>
             </thead>
-            <tbody>
-              ${alerts.map((a) => `
-                <tr class="alert-row" data-alert-id="${escHtml(a.id)}" style="cursor:pointer;">
-                  <td>
-                    <span class="badge ${badgeClassFor(a.severity)}">${escHtml(a.severity)}${a.tti_seconds != null ? ` · ${a.tti_seconds}s` : ''}</span>
-                    ${a.alert_kind === 'MANUAL_FLAG' ? '<div style="margin-top:4px;"><span class="mono-tag" style="font-size:10px;">MANUAL</span></div>' : ''}
-                  </td>
-                  <td>
-                    <div style="font-weight:600;">${escHtml(a.title)}</div>
-                    <div style="font-size:12px;color:var(--ink-muted);">
-                      ${escHtml(a.zone_name)} · Risk ${Math.round(a.risk_score)}
-                      ${a.violation_category ? ` · <span class="mono-tag" style="font-size:10px;">${escHtml(String(a.violation_category).toUpperCase())}</span>` : ''}
-                    </div>
-                  </td>
-                  <td>
-                    <div><span class="mono-tag">${escHtml(a.regulatory_ref)}</span></div>
-                    <div style="font-size:11px;color:var(--ink-muted);margin-top:3px;">${escHtml(this.app.standardShort(a.standard_framework || 'osha_ansi'))}</div>
-                  </td>
-                  <td><span class="badge ${badgeClassFor(a.status)}">${escHtml(a.status)}</span></td>
-                  <td style="color:var(--ink-muted);">${formatRelativeTime(a.created_at)}</td>
-                  <td style="text-align:right;" onclick="event.stopPropagation();">
-                    ${a.status === 'ACTIVE' ? `
-                      <button class="btn btn-secondary btn-sm act-ack-btn" data-id="${escHtml(a.id)}" type="button">Acknowledge</button>
-                      <button class="btn btn-primary btn-sm act-res-btn" data-id="${escHtml(a.id)}" type="button">Resolve</button>
-                    ` : a.status === 'ACKNOWLEDGED' ? `
-                      <button class="btn btn-primary btn-sm act-res-btn" data-id="${escHtml(a.id)}" type="button">Resolve</button>
-                    ` : `<span style="font-size:12px;color:var(--ink-muted);">${escHtml(a.acknowledged_by || 'Closed')}</span>`}
-                  </td>
-                </tr>
-              `).join('')}
-              ${alerts.length === 0 ? `
-                <tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:24px;">No alerts matching this filter.</td></tr>
-              ` : ''}
+            <tbody id="alerts-table-body">
+              ${this.renderQueueRowsHtml(alerts)}
             </tbody>
           </table>
         </div>
@@ -133,21 +173,31 @@ export class AlertsView {
       <div class="charts-grid">
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">Configured Dispatch Channels</h2>
+            <div>
+              <h2 class="card-title">Configured Dispatch Channels</h2>
+              <div class="card-sub">Route alerts by severity across webhooks, chat, and PA audio</div>
+            </div>
             <button id="btn-new-channel" class="btn btn-primary btn-sm" type="button">+ Add Channel</button>
           </div>
-          <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
+          <div>
             ${channels.map((ch) => `
-              <div style="border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
-                <div>
-                  <div style="font-weight:600;font-size:13.5px;">${escHtml(ch.name)} <span class="mono-tag">${escHtml(ch.channel_type)}</span></div>
-                  <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">
-                    Min Severity: <strong>${escHtml(ch.min_severity)}</strong> · ${ch.endpoint_url ? escHtml(ch.endpoint_url) : 'Built-in internal pipeline'}
+              <div class="channel-row">
+                <div class="channel-left">
+                  <div class="channel-icon">${channelIconFor(ch.channel_type)}</div>
+                  <div>
+                    <div class="cell-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span>${escHtml(ch.name)}</span>
+                      <span class="mono-tag mono-tag-sm">${escHtml(ch.channel_type)}</span>
+                    </div>
+                    <div class="cell-sub">
+                      <span>Min Severity: <strong>${escHtml(ch.min_severity)}</strong></span>
+                      <span>· ${ch.endpoint_url ? escHtml(ch.endpoint_url) : 'Built-in internal pipeline'}</span>
+                    </div>
                   </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <button class="btn btn-secondary btn-sm test-ch-btn" data-ch-id="${escHtml(ch.id)}" type="button">Test</button>
-                  <label class="switch">
+                <div class="toolbar-group" style="flex-wrap:nowrap;">
+                  <button class="btn btn-secondary btn-xs test-ch-btn" data-ch-id="${escHtml(ch.id)}" type="button">Test</button>
+                  <label class="switch" aria-label="Toggle ${escHtml(ch.name)}">
                     <input type="checkbox" class="toggle-ch-chk" data-ch-id="${escHtml(ch.id)}" ${ch.enabled ? 'checked' : ''} />
                     <span class="switch-slider"></span>
                   </label>
@@ -159,20 +209,28 @@ export class AlertsView {
 
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">Recent Delivery Audit Log</h2>
+            <div>
+              <h2 class="card-title" id="delivery-log-title">Recent Delivery Audit Log</h2>
+              <div class="card-sub">Latest webhook &amp; PA notification dispatches</div>
+            </div>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="delivery-log-title">
             <table class="data-table">
               <thead>
-                <tr><th>Channel</th><th>Status</th><th>Detail</th><th>When</th></tr>
+                <tr>
+                  <th scope="col">Channel</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Detail</th>
+                  <th scope="col">When</th>
+                </tr>
               </thead>
               <tbody>
                 ${deliveries.map((d) => `
                   <tr>
-                    <td><strong>${escHtml(d.channel_name)}</strong></td>
+                    <td><span class="cell-title">${escHtml(d.channel_name)}</span></td>
                     <td><span class="badge ${badgeClassFor(d.delivery_status)}">${escHtml(d.delivery_status)}</span></td>
                     <td style="font-size:12px;color:var(--ink-secondary);">${escHtml(d.detail)}</td>
-                    <td style="color:var(--ink-muted);font-size:12px;">${formatRelativeTime(d.delivered_at)}</td>
+                    <td style="color:var(--ink-muted);white-space:nowrap;">${formatRelativeTime(d.delivered_at)}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -181,6 +239,35 @@ export class AlertsView {
         </section>
       </div>
     `;
+  }
+
+  bindRowActions() {
+    this.container?.querySelectorAll('[data-stop-row="true"]').forEach((cell) => {
+      cell.addEventListener('click', (e) => e.stopPropagation());
+    });
+    this.container?.querySelectorAll('.act-ack-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await apiRequest(`/api/alerts/${encodeURIComponent(btn.getAttribute('data-id'))}`, {
+          method: 'PATCH',
+          body: { status: 'ACKNOWLEDGED', acknowledged_by: 'Shift Supervisor' },
+        });
+        this.app.refreshAlertBadge();
+        await this.draw();
+      });
+    });
+    this.container?.querySelectorAll('.act-res-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await apiRequest(`/api/alerts/${encodeURIComponent(btn.getAttribute('data-id'))}`, {
+          method: 'PATCH',
+          body: { status: 'RESOLVED', acknowledged_by: 'HSE Officer' },
+        });
+        this.app.refreshAlertBadge();
+        await this.draw();
+      });
+    });
+    this.container?.querySelectorAll('.alert-row').forEach((row) => {
+      row.addEventListener('click', () => this.openAlertModal(row.getAttribute('data-alert-id')));
+    });
   }
 
   bindEvents() {
@@ -214,35 +301,27 @@ export class AlertsView {
     this.container.querySelectorAll('.alert-filter-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.filter = btn.getAttribute('data-filter');
-        this.draw();
-      });
-    });
-
-    this.container.querySelectorAll('.act-ack-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        await apiRequest(`/api/alerts/${encodeURIComponent(btn.getAttribute('data-id'))}`, {
-          method: 'PATCH',
-          body: { status: 'ACKNOWLEDGED', acknowledged_by: 'Shift Supervisor' },
+        this.container.querySelectorAll('.alert-filter-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
         });
-        this.app.refreshAlertBadge();
-        await this.draw();
+        const tbody = document.getElementById('alerts-table-body');
+        if (tbody) {
+          tbody.innerHTML = this.renderQueueRowsHtml(this.applyFilters(this.cachedAlerts));
+          this.bindRowActions();
+        }
       });
     });
 
-    this.container.querySelectorAll('.act-res-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        await apiRequest(`/api/alerts/${encodeURIComponent(btn.getAttribute('data-id'))}`, {
-          method: 'PATCH',
-          body: { status: 'RESOLVED', acknowledged_by: 'HSE Officer' },
-        });
-        this.app.refreshAlertBadge();
-        await this.draw();
-      });
+    document.getElementById('alert-search-input')?.addEventListener('input', (e) => {
+      this.searchQuery = e.target.value;
+      const tbody = document.getElementById('alerts-table-body');
+      if (tbody) {
+        tbody.innerHTML = this.renderQueueRowsHtml(this.applyFilters(this.cachedAlerts));
+        this.bindRowActions();
+      }
     });
 
-    this.container.querySelectorAll('.alert-row').forEach((row) => {
-      row.addEventListener('click', () => this.openAlertModal(row.getAttribute('data-alert-id')));
-    });
+    this.bindRowActions();
 
     this.container.querySelectorAll('.test-ch-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -268,18 +347,20 @@ export class AlertsView {
     const a = await apiRequest(`/api/alerts/${encodeURIComponent(alertId)}`);
     const html = `
       <div class="card-header">
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <div class="toolbar-group" style="gap:6px;">
           <span class="badge ${badgeClassFor(a.severity)}">${escHtml(a.severity)}</span>
           <span class="badge ${badgeClassFor(a.status)}">${escHtml(a.status)}</span>
-          ${a.violation_category ? `<span class="mono-tag">${escHtml(String(a.violation_category).toUpperCase())}</span>` : ''}
+          ${a.violation_category ? `<span class="mono-tag mono-tag-sm">${escHtml(String(a.violation_category).toUpperCase())}</span>` : ''}
         </div>
-        <button id="modal-close-btn" class="btn-icon" type="button">✕</button>
+        <button id="modal-close-btn" class="btn-icon" type="button" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
-        <h3 style="margin:0;font-size:16px;">${escHtml(a.title)}</h3>
+        <h1 id="modal-title" style="margin:0;font-size:16px;font-weight:650;letter-spacing:-0.015em;">${escHtml(a.title)}</h1>
         <div style="font-size:13px;color:var(--ink-secondary);">${escHtml(a.description)}</div>
-        ${a.snapshot_url ? `<img src="${escHtml(a.snapshot_url)}" alt="Evidence snapshot" style="width:100%;border-radius:6px;border:1px solid var(--border-subtle);" />` : ''}
-        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;font-size:12.5px;background:var(--bg-subtle);padding:10px;border-radius:6px;">
+        ${a.snapshot_url ? `<img src="${escHtml(a.snapshot_url)}" alt="Evidence snapshot" style="width:100%;border-radius:var(--radius-sm);border:1px solid var(--border-subtle);" />` : ''}
+        <div class="detail-kv-grid">
           <div><strong>Zone:</strong> ${escHtml(a.zone_name)}</div>
           <div><strong>Category:</strong> ${escHtml((a.violation_category || 'safety').toUpperCase())}</div>
           <div><strong>Framework:</strong> ${escHtml(this.app.standardLabel(a.standard_framework || 'osha_ansi'))}</div>
@@ -288,14 +369,14 @@ export class AlertsView {
           <div><strong>TTI Forecast:</strong> ${a.tti_seconds != null ? `${a.tti_seconds}s` : 'N/A'}</div>
         </div>
         <div>
-          <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Routed Targets</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${(a.routed_targets || []).map((t) => `<span class="mono-tag">${escHtml(t)}</span>`).join('')}
+          <div class="card-sub" style="font-weight:600;color:var(--ink-secondary);margin-bottom:5px;">Routed Targets</div>
+          <div class="toolbar-group" style="gap:5px;">
+            ${(a.routed_targets || []).map((t) => `<span class="mono-tag mono-tag-sm">${escHtml(t)}</span>`).join('')}
           </div>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid var(--border-subtle);">
-          ${a.status !== 'RESOLVED' ? `<button id="modal-resolve-btn" class="btn btn-primary btn-sm" type="button">Mark Resolved</button>` : ''}
+        <div class="modal-footer">
           <button id="modal-fp-btn" class="btn btn-secondary btn-sm" type="button">False Positive</button>
+          ${a.status !== 'RESOLVED' ? '<button id="modal-resolve-btn" class="btn btn-primary btn-sm" type="button">Mark Resolved</button>' : ''}
         </div>
       </div>
     `;
@@ -318,13 +399,18 @@ export class AlertsView {
   openNewChannelModal() {
     const html = `
       <div class="card-header">
-        <h3 class="card-title">Add Alert Routing Channel</h3>
-        <button id="modal-close-btn" class="btn-icon" type="button">✕</button>
+        <div>
+          <h1 id="modal-title" class="card-title">Add Alert Routing Channel</h1>
+          <div class="card-sub">Dispatch real-time safety notifications by severity threshold</div>
+        </div>
+        <button id="modal-close-btn" class="btn-icon" type="button" aria-label="Close modal">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <form id="new-channel-form" class="card-body" style="display:flex;flex-direction:column;gap:12px;">
         <div class="field">
           <label for="ch-name">Channel Name</label>
-          <input id="ch-name" class="input" required placeholder="e.g., Operations Slack #hse-alerts" />
+          <input id="ch-name" class="input" required autofocus placeholder="e.g., Operations Slack #hse-alerts" />
         </div>
         <div class="form-grid">
           <div class="field">
@@ -350,13 +436,15 @@ export class AlertsView {
           <label for="ch-url">Webhook Endpoint URL (optional for PA Audio)</label>
           <input id="ch-url" class="input" placeholder="https://hooks.example.com/services/..." />
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <div class="modal-footer">
+          <button id="modal-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
           <button class="btn btn-primary" type="submit">Save Channel</button>
         </div>
       </form>
     `;
     this.app.openModal(html);
     document.getElementById('modal-close-btn')?.addEventListener('click', () => this.app.closeModal());
+    document.getElementById('modal-cancel-btn')?.addEventListener('click', () => this.app.closeModal());
     document.getElementById('new-channel-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       await apiRequest('/api/alert-channels', {

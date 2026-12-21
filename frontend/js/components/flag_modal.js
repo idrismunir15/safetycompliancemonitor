@@ -41,24 +41,26 @@ export function openFlagViolationModal(app, prefill = {}, onSuccess = null) {
   };
 
   const defaultZone = prefill.zone_name || 'Monitored Work Zone';
-  const contextLine = [
-    prefill.camera_id ? `Camera: ${prefill.camera_id.toUpperCase()}` : null,
-    prefill.inspection_id ? `Inspection: ${prefill.inspection_id}` : null,
-  ].filter(Boolean).join(' · ');
+  const contextPills = [
+    prefill.camera_id ? `<span class="mono-tag mono-tag-sm">CAM: ${escHtml(prefill.camera_id.toUpperCase())}</span>` : '',
+    prefill.inspection_id ? `<span class="mono-tag mono-tag-sm">AUDIT: ${escHtml(prefill.inspection_id)}</span>` : '',
+  ].filter(Boolean).join('');
 
   const html = `
     <div class="card-header">
       <div>
-        <h3 class="card-title">Flag Compliance / PPE Violation</h3>
-        ${contextLine ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:2px;">${escHtml(contextLine)}</div>` : ''}
+        <h1 id="modal-title" class="card-title">Flag Compliance / PPE Violation</h1>
+        ${contextPills ? `<div class="cell-sub">${contextPills}</div>` : '<div class="card-sub">Resolve policy &amp; regulatory citation before dispatching alert</div>'}
       </div>
-      <button id="modal-close-btn" class="btn-icon" type="button" aria-label="Close modal">✕</button>
+      <button id="modal-close-btn" class="btn-icon" type="button" aria-label="Close modal">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
     </div>
     <form id="flag-violation-form" class="card-body" style="display:flex;flex-direction:column;gap:12px;">
       <div class="form-grid">
         <div class="field">
           <label for="fv-site">Facility / Site</label>
-          <select id="fv-site" class="select">
+          <select id="fv-site" class="select" autofocus>
             ${sites.map((s) => `
               <option value="${escHtml(s.id)}" ${s.id === initialSiteId ? 'selected' : ''}>${escHtml(s.name)} (${escHtml(app.industryShort(s.industry))})</option>
             `).join('')}
@@ -93,19 +95,21 @@ export function openFlagViolationModal(app, prefill = {}, onSuccess = null) {
         </div>
       </div>
 
-      <div class="form-grid">
-        <div class="field">
-          <label for="fv-clause">Cited Regulatory Clause</label>
-          <input id="fv-clause" class="input" required value="${escHtml(resolveClause(initialRuleCode, initialFramework))}" />
-        </div>
-        <div class="field">
-          <label for="fv-severity">Severity</label>
-          <select id="fv-severity" class="select">
-            <option value="LOW">LOW</option>
-            <option value="MEDIUM">MEDIUM</option>
-            <option value="HIGH" selected>HIGH</option>
-            <option value="CRITICAL">CRITICAL</option>
-          </select>
+      <div class="field-highlight">
+        <div class="form-grid">
+          <div class="field">
+            <label for="fv-clause">Cited Regulatory Clause (Auto-Resolved)</label>
+            <input id="fv-clause" class="input" required value="${escHtml(resolveClause(initialRuleCode, initialFramework))}" />
+          </div>
+          <div class="field">
+            <label for="fv-severity">Severity</label>
+            <select id="fv-severity" class="select">
+              <option value="LOW">LOW</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="HIGH" selected>HIGH</option>
+              <option value="CRITICAL">CRITICAL</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -126,11 +130,11 @@ export function openFlagViolationModal(app, prefill = {}, onSuccess = null) {
       </div>
 
       <div class="field">
-        <label for="fv-desc">Observation & Corrective Notes</label>
-        <textarea id="fv-desc" class="input" rows="2" required>${escHtml(catalog[initialRuleCode]?.remediation || 'Verified non-compliance requiring immediate supervisor intervention.')}</textarea>
+        <label for="fv-desc">Observation &amp; Corrective Notes</label>
+        <textarea id="fv-desc" class="textarea" rows="2" required>${escHtml(catalog[initialRuleCode]?.remediation || 'Verified non-compliance requiring immediate supervisor intervention.')}</textarea>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;">
+      <div class="modal-footer">
         <button id="modal-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
         <button id="fv-submit-btn" class="btn btn-primary" type="submit">Flag Violation</button>
       </div>
