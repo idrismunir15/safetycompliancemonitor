@@ -1,4 +1,4 @@
-/** Precision HTML5 Canvas overlay renderer for live CCTV feeds & webcam frames */
+/** Precision HiDPI HTML5 Canvas overlay renderer for live CCTV feeds & webcam frames */
 
 function drawDashedPoly(ctx, pts, strokeStyle, fillStyle) {
   if (!pts || pts.length < 3) return;
@@ -17,42 +17,57 @@ function drawDashedPoly(ctx, pts, strokeStyle, fillStyle) {
 }
 
 function drawCornerBrackets(ctx, x, y, bw, bh, color) {
-  const c = Math.min(12, Math.max(5, Math.min(bw, bh) * 0.25));
+  const c = Math.min(13, Math.max(5, Math.min(bw, bh) * 0.24));
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.1;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  // Top-left
   ctx.moveTo(x, y + c); ctx.lineTo(x, y); ctx.lineTo(x + c, y);
-  // Top-right
   ctx.moveTo(x + bw - c, y); ctx.lineTo(x + bw, y); ctx.lineTo(x + bw, y + c);
-  // Bottom-left
   ctx.moveTo(x, y + bh - c); ctx.lineTo(x, y + bh); ctx.lineTo(x + c, y + bh);
-  // Bottom-right
   ctx.moveTo(x + bw - c, y + bh); ctx.lineTo(x + bw, y + bh); ctx.lineTo(x + bw, y + bh - c);
   ctx.stroke();
 
-  // Subtle translucent fill
   ctx.lineWidth = 1;
-  ctx.globalAlpha = 0.22;
+  ctx.globalAlpha = 0.24;
   ctx.strokeRect(x, y, bw, bh);
   ctx.restore();
 }
 
-function drawPill(ctx, x, y, text, bgColor, textColor = '#FFFFFF') {
+function rectsOverlap(a, b) {
+  return !(a.x + a.w + 2 < b.x || b.x + b.w + 2 < a.x || a.y + a.h + 2 < b.y || b.y + b.h + 2 < a.y);
+}
+
+function drawPill(ctx, viewW, viewH, x, y, text, bgColor, textColor = '#FFFFFF', borderColor = 'rgba(255,255,255,0.16)', placedRects = null) {
   ctx.save();
   ctx.font = '600 10.5px "JetBrains Mono", monospace';
   const padX = 6;
-  const h = 17;
+  const h = 18;
   const tw = ctx.measureText(text).width;
-  const px = Math.max(4, Math.min(ctx.canvas.width - tw - padX * 2 - 4, x));
-  const py = Math.max(4, y);
+  const w = tw + padX * 2;
+  const px = Math.max(6, Math.min(viewW - w - 6, x));
+  let py = Math.max(36, Math.min(viewH - h - 6, y));
+
+  if (placedRects) {
+    let attempts = 0;
+    while (attempts < 6 && placedRects.some((r) => rectsOverlap({ x: px, y: py, w, h }, r))) {
+      py = py - (h + 3);
+      if (py < 36) py = Math.min(viewH - h - 6, y + (h + 3) * (attempts + 1));
+      attempts += 1;
+    }
+    placedRects.push({ x: px, y: py, w, h });
+  }
+
   ctx.fillStyle = bgColor;
   ctx.beginPath();
-  ctx.roundRect(px, py, tw + padX * 2, h, 3);
+  ctx.roundRect(px, py, w, h, 4);
   ctx.fill();
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1;
+  ctx.stroke();
   ctx.fillStyle = textColor;
-  ctx.fillText(text, px + padX, py + 12);
+  ctx.fillText(text, px + padX, py + 12.5);
   ctx.restore();
 }
 
@@ -61,13 +76,19 @@ export function renderTelemetryOverlay(canvas, packet) {
   const rect = canvas.getBoundingClientRect();
   const w = Math.max(320, Math.round(rect.width || 640));
   const h = Math.max(180, Math.round(rect.height || 360));
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const backingW = Math.round(w * dpr);
+  const backingH = Math.round(h * dpr);
+  if (canvas.width !== backingW || canvas.height !== backingH) {
+    canvas.width = backingW;
+    canvas.height = backingH;
   }
 
   const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+
+  const placedRects = [];
 
   // 1. Hazard / Exclusion Zone Polygons
   for (const z of (packet.zones || [])) {
@@ -76,20 +97,20 @@ export function renderTelemetryOverlay(canvas, packet) {
     const hasBreach = (packet.violations || []).some((v) => v.zone_name === z.name);
     const hasPreempt = (packet.preemptive_events || []).some((v) => v.zone_name === z.name);
     const stroke = hasBreach
-      ? 'rgba(220, 38, 38, 0.92)'
+      ? 'rgba(239, 68, 68, 0.92)'
       : hasPreempt
       ? 'rgba(245, 158, 11, 0.92)'
       : isHot
-      ? 'rgba(217, 93, 30, 0.72)'
+      ? 'rgba(240, 106, 50, 0.78)'
       : 'rgba(245, 158, 11, 0.65)';
     const fill = hasBreach
-      ? 'rgba(220, 38, 38, 0.16)'
+      ? 'rgba(239, 68, 68, 0.16)'
       : hasPreempt
       ? 'rgba(245, 158, 11, 0.14)'
-      : 'rgba(245, 158, 11, 0.07)';
+      : 'rgba(245, 158, 11, 0.06)';
     drawDashedPoly(ctx, pts, stroke, fill);
     if (pts.length) {
-      drawPill(ctx, pts[0][0], pts[0][1] - 20, z.name || 'Zone', 'rgba(14, 17, 20, 0.78)');
+      drawPill(ctx, w, h, pts[0][0], pts[0][1] - 22, z.name || 'Zone', 'rgba(11, 14, 18, 0.82)', '#FFFFFF', 'rgba(255,255,255,0.16)', placedRects);
     }
   }
 
@@ -104,17 +125,16 @@ export function renderTelemetryOverlay(canvas, packet) {
 
     ctx.save();
     ctx.setLineDash([6, 4]);
-    ctx.strokeStyle = '#F59E0B';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#FBBF24';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
 
-    // Arrowhead
     const ang = Math.atan2(y2 - y1, x2 - x1);
     ctx.setLineDash([]);
-    ctx.fillStyle = '#F59E0B';
+    ctx.fillStyle = '#FBBF24';
     ctx.beginPath();
     ctx.moveTo(x2, y2);
     ctx.lineTo(x2 - 9 * Math.cos(ang - Math.PI / 6), y2 - 9 * Math.sin(ang - Math.PI / 6));
@@ -122,19 +142,18 @@ export function renderTelemetryOverlay(canvas, packet) {
     ctx.closePath();
     ctx.fill();
 
-    // Impact horizon target ring
-    ctx.strokeStyle = '#D95D1E';
+    ctx.strokeStyle = '#F06A32';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(x2, y2, 7, 0, Math.PI * 2);
+    ctx.arc(x2, y2, 7.5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
     const ttiTxt = ev.tti_seconds != null ? `PRE-EMPTIVE · TTI ${ev.tti_seconds}s` : 'PRE-EMPTIVE';
-    drawPill(ctx, (x1 + x2) * 0.5 - 55, (y1 + y2) * 0.5 - 24, ttiTxt, 'rgba(217, 93, 30, 0.94)');
+    drawPill(ctx, w, h, (x1 + x2) * 0.5 - 58, (y1 + y2) * 0.5 - 26, ttiTxt, 'rgba(180, 83, 9, 0.94)', '#FFFBEB', 'rgba(251,191,36,0.45)', placedRects);
   }
 
-  // 3. Entity Detections with thin corner brackets
+  // 3. Entity Detections with HiDPI Corner Brackets
   const violatedIds = new Set((packet.violations || []).map((v) => v.track_id).filter(Boolean));
   const preemptIds = new Set((packet.preemptive_events || []).map((e) => e.track_id).filter(Boolean));
   const hazardClasses = new Set(['spark_hazard', 'gas_plume', 'biohazard_spill', 'chemical_spill', 'smoke_plume']);
@@ -170,6 +189,6 @@ export function renderTelemetryOverlay(canvas, packet) {
       else label = 'Personnel · PPE OK';
     }
     if (tid) label = `${tid} · ${label}`;
-    drawPill(ctx, x, y - 20, label, 'rgba(14, 17, 20, 0.84)');
+    drawPill(ctx, w, h, x, y - 22, label, 'rgba(11, 14, 18, 0.86)', '#FFFFFF', 'rgba(255,255,255,0.16)', placedRects);
   }
 }

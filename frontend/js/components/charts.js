@@ -1,26 +1,27 @@
-/** Minimal, crisp SVG charts for 7-day compliance trend & rule breakdown */
+/** Theme-aware SVG charts for 7-day compliance trend & rule breakdown */
 
 import { escHtml } from '../api.js';
 
 export function renderTrendSvg(container, series) {
   if (!container) return;
   if (!series || !series.length) {
-    container.innerHTML = '<div style="color:var(--ink-muted);font-size:13px;">No trend data yet.</div>';
+    container.innerHTML = '<div class="rail-empty">No trend data yet.</div>';
     return;
   }
-  const w = 520;
-  const h = 190;
-  const padL = 36;
-  const padR = 16;
-  const padT = 16;
-  const padB = 28;
-  const innerW = w - padL - padR;
+  const w = 540;
+  const h = 204;
+  const padL = 46;
+  const padR = 24;
+  const plotInsetX = 14;
+  const padT = 24;
+  const padB = 30;
+  const innerW = w - padL - padR - plotInsetX * 2;
   const innerH = h - padT - padB;
 
   const minY = 50;
   const maxY = 100;
   const coords = series.map((pt, idx) => {
-    const x = padL + (series.length > 1 ? (idx / (series.length - 1)) * innerW : innerW / 2);
+    const x = padL + plotInsetX + (series.length > 1 ? (idx / (series.length - 1)) * innerW : innerW / 2);
     const y = padT + ((maxY - Math.max(minY, Math.min(maxY, pt.compliance_score))) / (maxY - minY)) * innerH;
     return { x, y, ...pt };
   });
@@ -31,51 +32,61 @@ export function renderTrendSvg(container, series) {
   const gridLines = [60, 75, 90, 100].map((v) => {
     const gy = padT + ((maxY - v) / (maxY - minY)) * innerH;
     return `
-      <line x1="${padL}" y1="${gy.toFixed(1)}" x2="${w - padR}" y2="${gy.toFixed(1)}" stroke="hsl(60,6%,90%)" stroke-width="1" />
-      <text x="${padL - 8}" y="${(gy + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="hsl(220,8%,54%)" font-family="JetBrains Mono, monospace">${v}</text>
+      <line class="chart-grid-line" x1="${padL}" y1="${gy.toFixed(1)}" x2="${w - padR}" y2="${gy.toFixed(1)}" />
+      <text class="chart-axis-text" x="${padL - 10}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end">${v}</text>
     `;
   }).join('');
 
   const dots = coords.map((c) => `
-    <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.5" fill="hsl(20,76%,48%)" stroke="#fff" stroke-width="1.5">
+    <circle class="chart-dot" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4">
       <title>${escHtml(c.date)}: ${c.compliance_score}%</title>
     </circle>
-    <text x="${c.x.toFixed(1)}" y="${h - 8}" text-anchor="middle" font-size="10" fill="hsl(220,8%,54%)">${escHtml(c.date)}</text>
+    <text class="chart-val-label" x="${c.x.toFixed(1)}" y="${(c.y - 10).toFixed(1)}" text-anchor="middle">${Math.round(c.compliance_score)}%</text>
+    <text class="chart-axis-text" x="${c.x.toFixed(1)}" y="${h - 8}" text-anchor="middle">${escHtml(c.date)}</text>
   `).join('');
 
+  const latest = series[series.length - 1];
+  const caption = `7-day compliance score trend ending ${latest.date} at ${Math.round(latest.compliance_score)} percent.`;
+
   container.innerHTML = `
-    <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">
-      <defs>
-        <linearGradient id="scoreArea" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="hsl(20,76%,48%)" stop-opacity="0.22" />
-          <stop offset="100%" stop-color="hsl(20,76%,48%)" stop-opacity="0.01" />
-        </linearGradient>
-      </defs>
-      ${gridLines}
-      <path d="${areaPath}" fill="url(#scoreArea)" />
-      <path d="${linePath}" fill="none" stroke="hsl(20,76%,48%)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-      ${dots}
-    </svg>
+    <figure class="chart-figure">
+      <svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escHtml(caption)}">
+        <defs>
+          <linearGradient id="aegisScoreArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" style="stop-color: var(--accent-primary); stop-opacity: 0.22;" />
+            <stop offset="100%" style="stop-color: var(--accent-primary); stop-opacity: 0.01;" />
+          </linearGradient>
+        </defs>
+        ${gridLines}
+        <path class="chart-area" d="${areaPath}" />
+        <path class="chart-line" d="${linePath}" />
+        ${dots}
+      </svg>
+      <figcaption class="sr-only">${escHtml(caption)}</figcaption>
+    </figure>
   `;
 }
 
 export function renderRuleBars(container, items) {
   if (!container) return;
   if (!items || !items.length) {
-    container.innerHTML = '<div style="color:var(--ink-muted);font-size:13px;">Zero violations recorded.</div>';
+    container.innerHTML = '<div class="rail-empty">Zero violations recorded.</div>';
     return;
   }
   const maxVal = Math.max(1, ...items.map((i) => i.count));
   container.innerHTML = items.map((item) => {
-    const pct = Math.round((item.count / maxVal) * 100);
+    const pct = Math.max(3, Math.round((item.count / maxVal) * 100));
     return `
-      <div style="margin-bottom:12px;">
-        <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px;">
-          <span style="font-weight:550;">${escHtml(item.label)} <span class="mono-tag">${escHtml(item.rule_code)}</span></span>
-          <span style="font-family:var(--font-mono);font-weight:600;font-variant-numeric:tabular-nums;">${item.count}</span>
+      <div class="rule-bar-row">
+        <div class="rule-bar-head">
+          <span class="rule-bar-label">
+            <span>${escHtml(item.label)}</span>
+            <span class="mono-tag mono-tag-sm">${escHtml(item.rule_code)}</span>
+          </span>
+          <span class="rule-bar-count">${item.count}</span>
         </div>
-        <div style="height:8px;background:var(--bg-subtle);border-radius:4px;overflow:hidden;">
-          <div style="height:100%;width:${pct}%;background:var(--accent-primary);border-radius:4px;"></div>
+        <div class="rule-bar-track">
+          <div class="rule-bar-fill" style="width:${pct}%;"></div>
         </div>
       </div>
     `;
